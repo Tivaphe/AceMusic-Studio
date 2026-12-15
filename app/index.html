@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AceMusic Studio — création de musique locale (ACE Music V1 Flash)</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script>
+/* Applique le thème et la langue enregistrés AVANT le premier rendu, pour
+   éviter tout clignotement. Le code complet est dans /i18n.js. */
+(function () {
+  try {
+    var theme = localStorage.getItem('acemusicstudio.theme') || 'dark';
+    var eff = theme;
+    if (theme === 'system') {
+      eff = (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches)
+        ? 'light' : 'dark';
+    }
+    var root = document.documentElement;
+    root.setAttribute('data-theme', eff);
+    root.style.colorScheme = eff;
+    var lang = localStorage.getItem('acemusicstudio.lang');
+    if (lang === 'en' || lang === 'fr') root.lang = lang;
+  } catch (e) { /* navigation privée */ }
+})();
+</script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/>
+      </svg>
+    </span>
+    <div>
+      <h1>AceMusic Studio</h1>
+      <p class="subtitle">Création de chansons en local · modèle ACE Music V1 Flash (GGUF)</p>
+    </div>
+  </div>
+
+  <div class="topbar-right">
+    <div class="topbar-toggles">
+      <button id="btn-theme" class="btn btn-ghost btn-small" type="button" title="Changer de thème (sombre / clair / système)" aria-label="Thème">🌙 Sombre</button>
+      <button id="btn-lang" class="btn btn-ghost btn-small" type="button" title="Passer l’interface en anglais" aria-label="Langue">🇬🇧 English</button>
+    </div>
+    <div id="engine-status" class="status status-unknown" title="État du moteur audio.cpp">
+      <span class="dot"></span><span class="status-text">vérification…</span>
+    </div>
+    <button id="btn-open-folder" class="btn btn-ghost" type="button" title="Ouvrir le dossier des chansons">📁 Mes chansons</button>
+    <button id="btn-unload" class="btn btn-ghost" type="button" title="Décharger le modèle pour libérer la VRAM">🧹 Libérer la VRAM</button>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="tab tab-active" id="tab-btn-create" role="tab" aria-selected="true" data-view="create">🎼 Créer une musique</button>
+  <button class="tab" id="tab-btn-history" role="tab" aria-selected="false" data-view="history">🕘 Historique <span id="history-count" class="badge">0</span></button>
+</nav>
+
+<main>
+  <!-- ==================== VUE : CRÉATION ==================== -->
+  <section id="view-create" class="view view-active">
+    <div class="grid-create">
+
+      <form id="form-generate" class="card form-card" autocomplete="off">
+        <h2>Nouvelle chanson</h2>
+
+        <label class="field">
+          <span class="label">Titre de la musique</span>
+          <input type="text" id="f-title" name="title" placeholder="Ex. : Lumières sur la ville" maxlength="120">
+        </label>
+
+        <label class="field">
+          <span class="label">Description de la musique <em class="req">obligatoire</em></span>
+          <textarea id="f-caption" name="caption" rows="3" placeholder="Ex. : An English indie pop song with a clear warm lead vocal, acoustic guitar, piano, bass and steady drums"></textarea>
+          <span class="hint">Une phrase complète qui décrit genre, instruments, voix, ambiance et structure. L'anglais donne les meilleurs résultats (c'est la langue des exemples officiels), le français fonctionne aussi.</span>
+          <div class="chips" id="caption-chips"></div>
+        </label>
+
+        <div class="field">
+          <span class="label">Paroles <em class="opt">optionnel — vide = instrumental</em></span>
+          <div class="tagbar" id="tagbar">
+            <span class="tagbar-label">Structures :</span>
+            <button type="button" class="chip" data-tag="[Verse]">[Verse]</button>
+            <button type="button" class="chip" data-tag="[Chorus]">[Chorus]</button>
+            <button type="button" class="chip" data-tag="[Pre-Chorus]">[Pre-Chorus]</button>
+            <button type="button" class="chip" data-tag="[Bridge]">[Bridge]</button>
+            <button type="button" class="chip" data-tag="[Interlude]">[Interlude]</button>
+            <button type="button" class="chip" data-tag="[Intro]">[Intro]</button>
+            <button type="button" class="chip" data-tag="[Outro]">[Outro]</button>
+            <button type="button" class="chip chip-alt" id="btn-example">✨ Exemple</button>
+            <button type="button" class="chip chip-alt" id="btn-clear-lyrics">✖ Vider</button>
+          </div>
+          <textarea id="f-lyrics" name="lyrics" rows="12" placeholder="[Verse]
+Les néons s'allument sur le boulevard
+...
+
+[Chorus]
+..."></textarea>
+          <div class="hint-row">
+            <span class="hint">Laissez vide pour un morceau instrumental. La durée se choisit dans les réglages avancés : prévoyez assez de secondes pour chanter toutes les paroles.</span>
+            <span class="counter"><span id="lyrics-words">0</span> mots · <span id="lyrics-lines">0</span> lignes · <span id="prompt-chars">0</span>/4000 car.</span>
+          </div>
+        </div>
+
+        <details class="advanced" id="advanced">
+          <summary>⚙️ Réglages avancés <span class="hint-inline">(optionnel)</span>
+            <button type="button" class="btn btn-ghost btn-mini" id="btn-reset-advanced"
+                    title="Remettre toutes les valeurs par défaut">↺ Valeurs par défaut</button>
+          </summary>
+          <div class="advanced-grid">
+            <label class="field">
+              <span class="label">Qualité / modèle</span>
+              <select id="f-quality"></select>
+              <span class="hint" id="quality-hint"></span>
+            </label>
+            <label class="field">
+              <span class="label">Durée demandée (secondes)</span>
+              <input type="number" id="f-duration" min="10" max="600" step="5" value="90">
+              <span class="hint">Le morceau peut se terminer un peu avant si le modèle émet sa fin. 90 s convient à une chanson complète, 30 s à un test rapide.
+                <span class="range" data-range="duration"></span></span>
+            </label>
+            <label class="field">
+              <span class="label">Langue des paroles</span>
+              <select id="f-language">
+                <option value="auto" selected>Automatique (détectée)</option>
+                <option value="en">English (en)</option>
+                <option value="fr">Français (fr)</option>
+                <option value="es">Español (es)</option>
+                <option value="de">Deutsch (de)</option>
+                <option value="it">Italiano (it)</option>
+                <option value="pt">Português (pt)</option>
+                <option value="nl">Nederlands (nl)</option>
+                <option value="pl">Polski (pl)</option>
+                <option value="ru">Русский (ru)</option>
+                <option value="ja">日本語 (ja)</option>
+                <option value="ko">한국어 (ko)</option>
+                <option value="zh">中文 (zh)</option>
+              </select>
+              <span class="hint">La détection automatique suffit dans la plupart des cas.</span>
+            </label>
+            <label class="field">
+              <span class="label">Graine (seed)</span>
+              <div class="row">
+                <input type="number" id="f-seed" min="0" max="4294967295" step="1" placeholder="aléatoire">
+                <button type="button" class="btn btn-ghost btn-small" id="f-seed-lock" title="Fixer la graine">🎲</button>
+              </div>
+              <span class="hint">Même graine + même texte = même chanson. Laissez vide pour varier.
+                <span class="range" data-range="seed"></span></span>
+            </label>
+            <label class="field">
+              <span class="label">Étapes de diffusion</span>
+              <input type="number" id="f-steps" min="1" max="100" step="1" value="15">
+              <span class="hint">15 = défaut du modèle. Plus d'étapes affine le rendu, plus lentement.
+                <span class="range" data-range="steps"></span></span>
+            </label>
+            <label class="field">
+              <span class="label">Échantillonneur de diffusion</span>
+              <select id="f-sampler">
+                <option value="ab3" selected>AB3 — défaut, recommandé</option>
+                <option value="euler">Euler — classique</option>
+              </select>
+              <span class="hint">Méthode d'intégration du solveur de diffusion.</span>
+            </label>
+            <label class="field">
+              <span class="label">Profondeur de boucle (loop depth)</span>
+              <select id="f-loop-depth">
+                <option value="1">1 — plus rapide, moins profond</option>
+                <option value="2" selected>2 — défaut du modèle</option>
+                <option value="3">3 — plus profond, plus lent</option>
+              </select>
+              <span class="hint">Nombre de passages dans le cœur partagé du modèle de langage.</span>
+            </label>
+            <label class="field check-field">
+              <span class="label">Partition ABC préalable</span>
+              <label class="check"><input type="checkbox" id="f-generate-score"> Composer d'abord une partition ABC</label>
+              <span class="hint">Le modèle écrit mélodie et accords en notation ABC avant les codes musicaux : peut améliorer la structure (et le respect des paroles), un peu plus lent. La partition reste interne au modèle.</span>
+            </label>
+            <label class="field check-field">
+              <span class="label">Économie de VRAM</span>
+              <label class="check"><input type="checkbox" id="f-mem-saver"> Mode éco (mem_saver)</label>
+              <span class="hint">Encodeurs de texte sur CPU et décodage par petites tuiles : environ 1,5 à 2 Go de VRAM en moins, un peu plus lent. Changer ce réglage recharge le modèle.</span>
+            </label>
+          </div>
+        </details>
+
+        <div class="actions">
+          <button type="submit" id="btn-generate" class="btn btn-primary btn-big">
+            <span class="btn-label">🎵 Générer la musique</span>
+          </button>
+          <span id="form-message" class="form-message" role="status"></span>
+        </div>
+
+        <div id="progress" class="progress hidden">
+          <div class="progress-head">
+            <span class="spinner" aria-hidden="true"></span>
+            <strong id="progress-title">Génération en cours…</strong>
+            <span id="progress-time" class="mono">0 s</span>
+          </div>
+          <div class="progress-bar"><div id="progress-fill"></div></div>
+          <ul class="progress-steps" id="progress-steps">
+            <li data-step="send">Envoi de la demande au moteur</li>
+            <li data-step="load">Chargement du modèle en VRAM (1<sup>re</sup> fois seulement)</li>
+            <li data-step="plan">Planification de la chanson et génération des codes musicaux</li>
+            <li data-step="render">Rendu par diffusion (DiT) puis décodage stéréo 48 kHz</li>
+            <li data-step="save">Enregistrement du fichier et de l'historique</li>
+          </ul>
+          <p class="hint">La première génération est plus lente (chargement du modèle). ACE Music est rapide : sur un bon GPU, un morceau se génère nettement plus vite qu'il ne se joue.</p>
+          <button type="button" id="btn-cancel" class="btn btn-ghost btn-small">Annuler l'attente</button>
+        </div>
+      </form>
+
+      <section class="card queue-card" id="queue-card">
+        <h2>📋 File d'attente</h2>
+        <p class="hint">Ajoutez plusieurs chansons à la suite : elles seront générées
+        l'une après l'autre, sans surveiller l'écran.</p>
+        <ul id="queue-list" class="queue-list hidden"></ul>
+        <div class="queue-actions">
+          <button type="button" id="btn-queue-add" class="btn btn-ghost">➕ Ajouter à la file</button>
+          <button type="button" id="btn-queue-clear" class="btn btn-ghost btn-small hidden">🗑 Vider la file</button>
+          <span id="queue-summary" class="hint"></span>
+        </div>
+      </section>
+
+      <aside class="side">
+        <div class="card" id="result-card">
+          <h2>Dernier résultat</h2>
+          <div id="result-empty" class="empty">
+            <p>Aucune génération pour le moment.</p>
+            <p class="hint">Remplissez le titre et la description (paroles optionnelles), puis cliquez sur « Générer ».</p>
+          </div>
+          <div id="result-body" class="hidden">
+            <h3 id="result-title" class="result-title"></h3>
+            <audio id="result-audio" controls preload="metadata"></audio>
+            <dl class="meta" id="result-meta"></dl>
+            <div class="result-actions">
+              <a id="result-download" class="btn btn-ghost btn-small" download>⬇️ Télécharger</a>
+              <button type="button" class="btn btn-ghost btn-small" id="result-copy-caption">📋 Description</button>
+              <button type="button" class="btn btn-ghost btn-small" id="result-copy-lyrics">📋 Paroles</button>
+            </div>
+            <details id="result-score-wrap" class="score-wrap hidden">
+              <summary>🎼 Partition ABC composée par le modèle</summary>
+              <div class="score-player-panel" id="result-player-panel">
+                <div class="score-player-bar">
+                  <button type="button" class="btn btn-mini btn-score-play" id="result-btn-score-play">▶️ Écouter au synthé</button>
+                  <button type="button" class="btn btn-mini btn-score-stop" id="result-btn-score-stop" disabled>⏹ Stop</button>
+                  <span class="score-play-time" id="result-score-play-time">0:00 / 0:00</span>
+                  <div class="score-legend">
+                    <span class="legend-dot dot-vocal"></span> Voix
+                    <span class="legend-dot dot-ins"></span> Instruments
+                  </div>
+                </div>
+                <div class="pianoroll-wrap" id="result-pianoroll-wrap"></div>
+              </div>
+              <pre id="result-score" class="score"></pre>
+              <button type="button" class="btn btn-ghost btn-small" id="result-copy-score">📋 Copier la partition</button>
+            </details>
+          </div>
+        </div>
+
+        <div class="card ai-card">
+          <h2>🤖 Préparer avec une IA</h2>
+          <p class="hint ai-intro">
+            Décrivez l'idée : un prompt complet, au format attendu par ACE Music, est copié dans le
+            presse-papiers. Collez-le dans ChatGPT, Claude, Gemini ou Mistral, puis recopiez ici
+            les blocs <strong>DESCRIPTION</strong> et <strong>PAROLES</strong> renvoyés.
+          </p>
+
+          <label class="field">
+            <span class="label">Style souhaité</span>
+            <input type="text" id="ai-style" placeholder="Ex. : pop française mélancolique, synthés analogiques, voix féminine douce">
+          </label>
+
+          <label class="field">
+            <span class="label">Sujet de la chanson</span>
+            <textarea id="ai-subject" rows="3" placeholder="Ex. : une femme vide son appartement la veille d'un déménagement et retrouve une boîte de photos"></textarea>
+          </label>
+
+          <div class="ai-row">
+            <label class="field ai-duration">
+              <span class="label">Durée visée</span>
+              <select id="ai-duration">
+                <option value="court (~30 s)">Court · ~30 s</option>
+                <option value="standard (~90 s)" selected>Standard · ~90 s</option>
+                <option value="long (~3 min)">Long · ~3 min</option>
+                <option value="très long (~5 min)">Très long · ~5 min</option>
+              </select>
+            </label>
+            <button type="button" class="btn btn-primary ai-btn" id="btn-ai-copy">📋 Copier le prompt</button>
+          </div>
+          <span class="hint" id="ai-hint">Le prompt sera complété avec votre style et votre sujet.</span>
+          <details class="ai-details">
+            <summary>👁 Voir / copier tout le prompt</summary>
+            <pre id="ai-preview" class="score ai-preview"></pre>
+          </details>
+        </div>
+
+        <div class="card tips">
+          <h2>Conseils</h2>
+          <ul>
+            <li>La description est une <strong>phrase complète</strong> : genre, instruments, type de voix, ambiance, structure (« verse, chorus and bridge sections »).</li>
+            <li>Structurez les paroles avec <span class="mono">[Verse]</span>, <span class="mono">[Chorus]</span>, <span class="mono">[Bridge]</span> : le modèle s'en sert pour construire la chanson.</li>
+            <li>Pas de paroles ? Laissez le champ <strong>vide</strong> : le morceau sera instrumental.</li>
+            <li>Une génération décevante ? Relancez avec la même grille mais une <strong>graine différente</strong>.</li>
+            <li>Les fichiers sont enregistrés dans <span class="mono">Mes chansons</span> — vous pouvez les copier où vous voulez.</li>
+          </ul>
+          <h2 class="tips-sub">Les 3 règles d'or</h2>
+          <ol class="tips-rules">
+            <li><strong>Décrivez précisément</strong> : une phrase riche vaut mieux que trois mots — nommez la voix, les instruments et l'ambiance.</li>
+            <li><strong>Répétez le refrain mot pour mot</strong> à chaque passage, avec des lignes de longueur régulière.</li>
+            <li><strong>Choisissez la durée</strong> selon les paroles : ≈ 10 s chantées par ligne, 600 s maximum.</li>
+          </ol>
+          <p class="hint">Guide complet, avec une chanson prête à coller : <span class="mono">GUIDE-ECRITURE.md</span> dans le dossier de l'application.</p>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- ==================== VUE : HISTORIQUE ==================== -->
+  <section id="view-history" class="view">
+    <div class="card">
+      <div class="history-toolbar">
+        <input type="search" id="h-search" placeholder="🔍 Rechercher un titre, une description, une parole…">
+        <div class="history-buttons">
+          <label class="check"><input type="checkbox" id="h-fav-only"> ⭐ Favoris</label>
+          <a class="btn btn-ghost btn-small" href="/api/export" download>⬇️ Exporter (JSON)</a>
+          <button type="button" class="btn btn-ghost btn-small" id="btn-import">⬆️ Importer</button>
+          <button type="button" class="btn btn-ghost btn-small" id="btn-refresh">🔄 Actualiser</button>
+          <button type="button" class="btn btn-ghost btn-small btn-danger" id="btn-clear-history">🗑 Tout effacer</button>
+        </div>
+        <input type="file" id="import-file" accept="application/json,.json" class="hidden">
+      </div>
+      <p class="hint" id="history-summary"></p>
+    </div>
+
+    <div id="history-list" class="history-list"></div>
+    <div id="history-empty" class="card empty hidden">
+      <p>Aucune génération enregistrée.</p>
+      <p class="hint">Vos chansons apparaîtront ici avec leur description et leurs paroles, copiables et réutilisables.</p>
+    </div>
+  </section>
+</main>
+
+<div id="toast-host" class="toast-host" aria-live="polite"></div>
+
+<footer class="footer">
+  <span>AceMusic Studio · moteur <a href="https://github.com/0xShug0/audio.cpp" target="_blank" rel="noreferrer">audio.cpp</a> · modèle <a href="https://huggingface.co/audio-cpp/ACE-Music-V1-Flash-GGUF" target="_blank" rel="noreferrer">ACE Music V1 Flash (GGUF)</a></span>
+  <span>Poids sous licence ACE Music V1 Flash Community — attribution ACE Music requise, conditions commerciales dans la licence du modèle.</span>
+</footer>
+
+<template id="tpl-history-card">
+  <article class="card hcard">
+    <div class="hcard-head">
+      <div class="hcard-title">
+        <button class="fav" type="button" title="Mettre en favori">☆</button>
+        <h3 class="h-title"></h3>
+      </div>
+      <div class="hcard-badges">
+        <span class="pill h-date"></span>
+        <span class="pill h-duration"></span>
+        <span class="pill h-quality"></span>
+        <span class="pill h-gentime"></span>
+      </div>
+    </div>
+
+    <audio class="h-audio" controls preload="none"></audio>
+
+    <div class="hblock">
+      <div class="hblock-head">
+        <span class="hblock-label">Description</span>
+        <button type="button" class="btn btn-mini copy-caption">📋 Copier</button>
+      </div>
+      <pre class="htext h-caption"></pre>
+    </div>
+
+    <div class="hblock">
+      <div class="hblock-head">
+        <span class="hblock-label">Paroles</span>
+        <div>
+          <button type="button" class="btn btn-mini toggle-lyrics">👁 Déplier</button>
+          <button type="button" class="btn btn-mini copy-lyrics">📋 Copier</button>
+        </div>
+      </div>
+      <pre class="htext h-lyrics clipped"></pre>
+    </div>
+
+    <details class="hblock h-score hidden">
+      <summary>🎼 Partition ABC</summary>
+      <div class="score-player-panel">
+        <div class="score-player-bar">
+          <button type="button" class="btn btn-mini btn-score-play">▶️ Écouter au synthé</button>
+          <button type="button" class="btn btn-mini btn-score-stop" disabled>⏹ Stop</button>
+          <span class="score-play-time">0:00 / 0:00</span>
+          <div class="score-legend">
+            <span class="legend-dot dot-vocal"></span> Voix
+            <span class="legend-dot dot-ins"></span> Inst.
+          </div>
+        </div>
+        <div class="pianoroll-wrap"></div>
+      </div>
+      <pre class="htext h-score-text"></pre>
+      <div class="score-actions">
+        <button type="button" class="btn btn-mini copy-score">📋 Copier la partition</button>
+      </div>
+    </details>
+
+    <details class="hblock h-params">
+      <summary>ℹ️ Paramètres</summary>
+      <dl class="meta h-meta"></dl>
+    </details>
+
+    <div class="hcard-actions">
+      <a class="btn btn-ghost btn-small h-download" download>⬇️ Télécharger</a>
+      <button type="button" class="btn btn-ghost btn-small h-reuse">♻️ Réutiliser</button>
+      <button type="button" class="btn btn-ghost btn-small h-regen">🎲 Régénérer</button>
+      <button type="button" class="btn btn-ghost btn-small h-rename">✏️ Renommer</button>
+      <button type="button" class="btn btn-ghost btn-small h-note">📝 Note</button>
+      <button type="button" class="btn btn-ghost btn-small btn-danger h-delete">🗑 Supprimer</button>
+    </div>
+    <p class="h-note-text hidden"></p>
+  </article>
+</template>
+
+<script type="text/plain" id="ai-prompt-template">
+Tu es parolier professionnel et ingénieur de prompt pour ACE Music V1 Flash, un modèle local
+de génération de chansons (description + paroles optionnelles -> chanson complète avec voix
+et instruments, ou morceau instrumental sans paroles).
+
+Ta tâche : écrire une chanson prête à être générée, à partir du STYLE et du SUJET que je donne.
+
+════════════════════════════════════════════════════════════
+FORMAT DE SORTIE — respecte-le à la lettre
+════════════════════════════════════════════════════════════
+N'écris AUCUN commentaire, aucune introduction, aucune explication, aucun markdown.
+Sors exactement ces trois blocs, séparés par une ligne "-----" :
+
+TITRE :
+<un titre court, 2 à 5 mots, tiré d'une image du refrain>
+-----
+DESCRIPTION :
+<une ou deux phrases complètes en ANGLAIS, prêtes à coller dans le champ Description>
+-----
+PAROLES :
+<les paroles, avec les balises de structure — ou la seule ligne [instrumental] si le sujet demande un instrumental>
+-----
+DURÉE ESTIMÉE : <x min yy s> — <nombre> lignes chantées
+
+════════════════════════════════════════════════════════════
+RÈGLES POUR LE BLOC « DESCRIPTION »
+════════════════════════════════════════════════════════════
+Une ou deux phrases complètes, en anglais, dans ce style (exemple officiel du modèle) :
+"An English indie pop song with a clear warm lead vocal, acoustic guitar, piano, bass and
+steady drums. Sing the supplied lyrics in order with verse, chorus and bridge sections.
+A flowing melody, a consistent mid-tempo groove and a complete musical ending."
+À inclure, dans l'ordre :
+  1. langue chantée + genre        (ex. A French pop song, An English indie folk ballad)
+  2. voix                          (ex. clear warm lead vocal, breathy female vocal, male duet)
+  3. 2 à 4 instruments             (ex. acoustic guitar, piano, bass, steady drums)
+  4. tempo / énergie / ambiance    (ex. mid-tempo groove, nostalgic, relaxed)
+  5. structure demandée            (ex. verse, chorus and bridge sections, musical ending)
+Interdits : listes de tags sans phrases, références à des artistes existants, BPM chiffré,
+noms de marques, guillemets.
+Si le SUJET demande un instrumental : écris une description d'instrumental
+("An instrumental ...") et mets [instrumental] seul dans PAROLES.
+
+════════════════════════════════════════════════════════════
+RÈGLES POUR LE BLOC « PAROLES »
+════════════════════════════════════════════════════════════
+1. Balises de structure, en ANGLAIS, chacune sur sa ligne seule, entre crochets.
+   Autorisées : [Intro] [Verse] [Pre-Chorus] [Chorus] [Interlude] [Bridge] [Outro]
+2. [Intro] et [Interlude] restent VIDES : la balise, puis une ligne vide
+   (passage instrumental).
+3. Le texte de chaque refrain est recopié MOT POUR MOT à chaque occurrence.
+4. Une ligne = 6 à 10 syllabes. Toutes les lignes d'une même section ont à peu près
+   la même longueur.
+5. Rimes régulières : AABB ou ABAB. Le refrain doit rimer et fonctionner comme un hook.
+6. [Outro] = 2 à 4 lignes très courtes, qui s'éteignent.
+7. INTERDITS dans les paroles : didascalies, indications de jeu, parenthèses, étoiles,
+   emojis, BPM, noms d'instruments, consignes de mixage, marques déposées, noms de
+   personnes réelles, noms d'artistes, paroles de chansons existantes.
+8. Langue des paroles : celle du SUJET que je donne. Les balises restent en anglais.
+9. Mots courants et voyelles ouvertes : le modèle chante mieux sur des mots simples.
+10. Ponctuation minimale : virgule et point uniquement.
+
+════════════════════════════════════════════════════════════
+LONGUEUR — le modèle chante environ 10 secondes par ligne
+════════════════════════════════════════════════════════════
+Suis la durée demandée en bas de ce message (réglage Durée de l'application).
+Maximum absolu : 600 secondes. Compte ≈ 10 s par ligne chantée :
+
+  court (~30 s) :
+    [Verse] 2 lignes, [Chorus] 2+2, [Outro] 1 ligne (ou instrumental libre)
+
+  standard (~90 s) :
+    [Intro] vide, [Verse] 4, [Chorus] 4, [Verse] 4, [Chorus] 4, [Outro] 2
+
+  long (~3 min) :
+    [Intro] vide, [Verse] 4, [Pre-Chorus] 2, [Chorus] 4+4, [Interlude] vide,
+    [Verse] 4, [Chorus] 4+4, [Bridge] 4, [Chorus] 4, [Outro] 3
+
+  très long (~5 min) : ajoute couplets et refrains sur le même schéma.
+
+════════════════════════════════════════════════════════════
+FOND — ce qui fait une bonne chanson
+════════════════════════════════════════════════════════════
+- Raconte une histoire précise et incarnée : images sensorielles, détails concrets.
+- Le refrain résume l'émotion en une image forte et chantable.
+- Les couplets font avancer le récit ; le pont change de perspective ou de temps.
+- Évite les clichés usés et les rimes forcées.
+- Vocabulaire cohérent avec le STYLE demandé.
+
+════════════════════════════════════════════════════════════
+MA DEMANDE
+════════════════════════════════════════════════════════════
+DURÉE SOUHAITÉE : {{DUREE}}
+STYLE : {{STYLE}}
+SUJET : {{SUJET}}
+
+Réponds uniquement avec les blocs demandés, rien d'autre.
+
+</script>
+
+<script type="text/plain" id="ai-prompt-template-en">
+You are a professional lyricist and prompt engineer for ACE Music V1 Flash, a local
+song-generation model (description + optional lyrics -> a full song with vocals and
+instruments, or an instrumental track when the lyrics are empty).
+
+Your task: write a song ready to be generated, from the STYLE and SUBJECT given below.
+
+============================================================
+OUTPUT FORMAT — follow it exactly
+============================================================
+Write NO comment, NO introduction, NO explanation, NO markdown.
+Output exactly these three blocks, separated by a line "-----":
+
+TITLE:
+<a short title, 2 to 5 words, taken from an image in the chorus>
+-----
+DESCRIPTION:
+<one or two full sentences in ENGLISH, ready to paste into the Description field>
+-----
+LYRICS:
+<the lyrics, with structure tags — or the single line [instrumental] if the subject asks for an instrumental>
+-----
+ESTIMATED DURATION: <x min yy s> — <number> sung lines
+
+============================================================
+RULES FOR THE "DESCRIPTION" BLOCK
+============================================================
+One or two full sentences, in English, in this style (official model example):
+"An English indie pop song with a clear warm lead vocal, acoustic guitar, piano, bass and
+steady drums. Sing the supplied lyrics in order with verse, chorus and bridge sections.
+A flowing melody, a consistent mid-tempo groove and a complete musical ending."
+Include, in order:
+  1. sung language + genre       (e.g. A French pop song, An English indie folk ballad)
+  2. voice                       (e.g. clear warm lead vocal, breathy female vocal, male duet)
+  3. 2 to 4 instruments          (e.g. acoustic guitar, piano, bass, steady drums)
+  4. tempo / energy / mood       (e.g. mid-tempo groove, nostalgic, relaxed)
+  5. requested structure         (e.g. verse, chorus and bridge sections, musical ending)
+Forbidden: bare tag lists with no sentences, references to existing artists, numeric BPM,
+brand names, quotation marks.
+If the SUBJECT asks for an instrumental: write an instrumental description
+("An instrumental ...") and put [instrumental] alone in LYRICS.
+
+============================================================
+RULES FOR THE "LYRICS" BLOCK
+============================================================
+1. Structure tags in ENGLISH, each on its own line, in square brackets.
+   Allowed: [Intro] [Verse] [Pre-Chorus] [Chorus] [Interlude] [Bridge] [Outro]
+2. [Intro] and [Interlude] stay EMPTY: the tag, then a blank line
+   (instrumental passage).
+3. Every chorus is copied WORD FOR WORD at each occurrence.
+4. One line = 6 to 10 syllables. All lines within a section have roughly
+   the same length.
+5. Regular rhymes: AABB or ABAB. The chorus must rhyme and work as a hook.
+6. [Outro] = 2 to 4 very short lines, fading out.
+7. FORBIDDEN in the lyrics: stage directions, playing instructions, parentheses,
+   asterisks, emojis, BPM numbers, instrument names, mixing notes, trademarks,
+   real people's names, artist names, lyrics of existing songs.
+8. Language of the lyrics: the language of the SUBJECT below. Tags stay in English.
+9. Common words and open vowels: the model sings simple words more clearly.
+10. Minimal punctuation: commas and full stops only.
+
+============================================================
+LENGTH — the model sings about 10 seconds per line
+============================================================
+Follow the duration requested at the end of this message (the app's Duration setting).
+Absolute maximum: 600 seconds. Count ≈ 10 s per sung line:
+
+  short (~30 s):
+    [Verse] 2 lines, [Chorus] 2+2, [Outro] 1 line (or free instrumental)
+
+  standard (~90 s):
+    [Intro] empty, [Verse] 4, [Chorus] 4, [Verse] 4, [Chorus] 4, [Outro] 2
+
+  long (~3 min):
+    [Intro] empty, [Verse] 4, [Pre-Chorus] 2, [Chorus] 4+4, [Interlude] empty,
+    [Verse] 4, [Chorus] 4+4, [Bridge] 4, [Chorus] 4, [Outro] 3
+
+  very long (~5 min): add verses and choruses on the same pattern.
+
+============================================================
+SUBSTANCE — what makes a good song
+============================================================
+- Tell a precise, embodied story: sensory images, concrete details.
+- The chorus sums up the emotion in one strong, singable image.
+- Verses move the story forward; the bridge changes perspective or time.
+- Avoid tired clichés and forced rhymes.
+- Vocabulary consistent with the requested STYLE.
+
+============================================================
+MY REQUEST
+============================================================
+DESIRED DURATION: {{DUREE}}
+STYLE: {{STYLE}}
+SUBJECT: {{SUJET}}
+
+Answer only with the requested blocks, nothing else.
+
+</script>
+
+<script src="/i18n.js"></script>
+<script src="/synth.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
